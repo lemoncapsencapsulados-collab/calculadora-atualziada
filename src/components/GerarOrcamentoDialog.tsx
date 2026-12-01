@@ -68,6 +68,7 @@ import {
   INDICE_FAIXA_TOPO,
   precoDaFaixa,
 } from '@/lib/escadaVolume';
+import { completarPrecoAux, type PrecificacaoComCusto } from '@/lib/custoDoItemOrcamento';
 import ClienteSelector from '@/components/ClienteSelector';
 import { Cliente, useClientes } from '@/hooks/useClientes';
 import SetupPlanosStep, { buildPlanosSelecionados, PlanoSelecionado } from '@/components/orcamento/SetupPlanosStep';
@@ -557,6 +558,32 @@ export default function GerarOrcamentoDialog({
       }
     }
   }, [orcamentoExistente, rascunhoInicial]);
+
+  /**
+   * O custo dos itens que vieram de um orçamento salvo.
+   *
+   * O orçamento guarda `precificacao_id`, não o custo. `itemPrecoAux` era
+   * montado só em `handleAddPrecificacoes`, então quem ABRIA um orçamento para
+   * editar ficava sem custo nenhum em memória: `getItemMargemInfo` devolvia
+   * null e o Passo 2 não mostrava margem de lucro em item nenhum -- nem o selo
+   * da margem atual, nem a prévia ao digitar um preço novo. A trava do
+   * `canGoNext` também passava batido, porque comparava margem com o mínimo
+   * sem ter margem.
+   *
+   * Depende de `precificacoes` porque a query pode terminar DEPOIS da
+   * hidratação do orçamento; quando ela chega, o custo entra. `completarPrecoAux`
+   * devolve o mesmo objeto quando não há nada a acrescentar, o que impede o
+   * loop de render.
+   */
+  useEffect(() => {
+    setItemPrecoAux((atual) =>
+      completarPrecoAux(
+        itensProducao,
+        precificacoes as PrecificacaoComCusto[] | undefined,
+        atual,
+      )
+    );
+  }, [itensProducao, precificacoes]);
 
   // Cálculos
   const subtotalProducao = itensProducao.reduce((acc, item) => acc + item.subtotal, 0);
@@ -1832,6 +1859,25 @@ export default function GerarOrcamentoDialog({
                                   Liberado por senha
                                 </Badge>
                               )}
+                              {/* Orcamento salvo ANTES com margem abaixo do minimo
+                                  trava o "Proximo" do Passo 2. Sem este botao o
+                                  unico jeito de liberar seria redigitar o mesmo
+                                  preco para a senha ser pedida -- ninguem
+                                  descobre isso sozinho. */}
+                              {info.validacao.status === 'baixa' && !liberada && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-[11px] border-destructive/60"
+                                  onClick={() => {
+                                    setPendingPreco({ index, novoPreco: item.preco_unitario });
+                                    setSenhaPrecoDialog(true);
+                                  }}
+                                >
+                                  Liberar com senha
+                                </Button>
+                              )}
                               <span className="text-[11px] text-muted-foreground ml-auto">
                                 {info.escadaDeVolume ? 'Preço desta faixa: ' : 'Preço padrão: '}
                                 {formatCurrency(info.precoPadrao)}
@@ -1862,6 +1908,11 @@ export default function GerarOrcamentoDialog({
                           if (isNaN(parsed) || parsed <= 0) return null;
                           const novaMargem = calcMargemItem(parsed, aux.custoUnit);
                           const validacao = validarMargemPorTipo(novaMargem, item2.segmento || 'Encapsulados');
+                          // A margem do preco que esta' aplicado agora, para o
+                          // vendedor ver o tamanho do que esta' abrindo mao --
+                          // "28,1%" sozinho nao diz se subiu ou desceu.
+                          const margemAtual = calcMargemItem(item2.preco_unitario, aux.custoUnit);
+                          const variacao = novaMargem - margemAtual;
                           return (
                             <div className={cn(
                               'flex flex-wrap items-center gap-2 px-2 py-1.5 rounded border border-dashed text-xs',
@@ -1869,8 +1920,21 @@ export default function GerarOrcamentoDialog({
                               validacao.borderColor
                             )}>
                               <Badge variant="outline" className={cn('text-[11px]', validacao.color)}>
-                                Prévia nova margem: {novaMargem.toFixed(1)}%
+                                Margem deste preço: {novaMargem.toFixed(1)}%
                               </Badge>
+                              {Math.abs(variacao) >= 0.05 && (
+                                <span
+                                  className={cn(
+                                    'num text-[11px] font-medium',
+                                    variacao > 0
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-destructive'
+                                  )}
+                                >
+                                  {margemAtual.toFixed(1)}% → {novaMargem.toFixed(1)}%
+                                  {' '}({variacao > 0 ? '+' : '−'}{Math.abs(variacao).toFixed(1)} pts)
+                                </span>
+                              )}
                               <span className={cn('text-[11px]', validacao.color)}>
                                 {validacao.mensagem}
                               </span>
