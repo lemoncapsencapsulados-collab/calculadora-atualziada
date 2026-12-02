@@ -47,6 +47,27 @@ function isVolumeUnit(unit: UnitType): boolean {
 }
 
 /**
+ * Preço por unidade BASE (g para massa, mL para volume).
+ *
+ * Derivado de `toBase`, e não de uma tabela de fatores à mão. A tabela antiga
+ * era `unidade_compra === 'g' ? 1000 : 1_000_000` e juntava `mg` com `mcg` no
+ * mesmo fator: 1 kg tem 1.000.000 de mg mas 1.000.000.000 de mcg, então todo
+ * insumo cadastrado em `mcg` saía com o custo MIL VEZES menor -- e um custo
+ * pequeno demais não chama atenção de ninguém.
+ *
+ * Tirar o fator de `toBase` faz a conta ter um só lugar para estar certa.
+ * `toBase(1, u)` é quanto vale uma unidade `u` na base; o preço por base é o
+ * preço da unidade dividido por isso.
+ */
+function precoNaBase(preco: number, unidade: UnitType): number {
+  const umaUnidadeNaBase = toBase(1, unidade);
+  if (!umaUnidadeNaBase) {
+    throw new Error(`Unidade de compra '${unidade}' não tem conversão para a base.`);
+  }
+  return preco / umaUnidadeNaBase;
+}
+
+/**
  * Calculate cost for a single formula item
  */
 export function calcularCustoInsumo(item: FormulaItem, insumo: Insumo): number {
@@ -85,13 +106,7 @@ export function calcularCustoInsumo(item: FormulaItem, insumo: Insumo): number {
       throw new Error(`Conversão não suportada: ${unidade_informada} → ${unidade_compra}`);
     }
 
-    // Convert purchase unit to kg if needed
-    const precoEmKg =
-      unidade_compra === "kg"
-        ? preco_por_unidade_compra
-        : preco_por_unidade_compra * (unidade_compra === "g" ? 1000 : 1_000_000);
-
-    return quantidadeEmKg * precoEmKg;
+    return quantidadeEmKg * precoNaBase(preco_por_unidade_compra, unidade_compra) * 1000;
   }
 
   // If price is in volume units (L, mL)
@@ -116,10 +131,7 @@ export function calcularCustoInsumo(item: FormulaItem, insumo: Insumo): number {
       throw new Error(`Conversão não suportada: ${unidade_informada} → ${unidade_compra}`);
     }
 
-    // Convert purchase unit to L if needed
-    const precoEmL = unidade_compra === "L" ? preco_por_unidade_compra : preco_por_unidade_compra * 1000;
-
-    return quantidadeEmL * precoEmL;
+    return quantidadeEmL * precoNaBase(preco_por_unidade_compra, unidade_compra) * 1000;
   }
 
   throw new Error(`Unidade de compra '${unidade_compra}' não suportada.`);
