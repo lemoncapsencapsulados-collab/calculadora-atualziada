@@ -32,19 +32,32 @@ describe('custo não arredonda para zero', () => {
     expect(arredondarCusto(custo)).toBeCloseTo(0.00009, 10);
   });
 
-  it('guarda dez casas, não seis', () => {
-    // Era `toFixed(6)`: tudo abaixo da sexta casa virava zero na gravação.
-    expect(arredondarCusto(0.00000000012345)).toBe(0.0000000001);
-    expect(arredondarCusto(0.0000000000004)).toBe(0);
+  it('guarda quinze casas, não dez nem seis', () => {
+    // Foi `toFixed(6)`, depois 10, e desde 02/12/2026 são 15 -- o cálculo
+    // exato que as fichas técnicas do CATÁLOGO 2026 pediram. Com 10 casas o
+    // primeiro valor perdia os dígitos finais e o segundo virava ZERO.
+    expect(arredondarCusto(0.00000000012345)).toBe(0.00000000012345);
+    expect(arredondarCusto(0.0000000000004)).toBe(0.0000000000004);
+  });
+
+  it('a décima sexta casa ainda se perde, e isso é o limite do double', () => {
+    // Não é escolha nossa: um `double` carrega de 15 a 17 dígitos
+    // significativos. Pedir a casa 16 não cria informação que ele não tem.
+    expect(arredondarCusto(0.0000000000000004)).toBe(0);
   });
 
   it('o preço real do insumo sobrevive à conta', () => {
     // Colina Bitartarato a R$ 64,163802/kg, 275 mg por dose.
+    // 64,163802 x 0,000275 kg = 0,01764504555 -- exato, sem resto.
+    //
+    // Com 10 casas o resultado gravado era 0,0176450456: a décima primeira
+    // casa (um 5) subia a décima de 5 para 6. Parece nada, mas é sempre para
+    // cima, em todo insumo, de toda fórmula.
     const custo = calcularCustoInsumo(
       item(275, 'mg'),
       insumo({ preco_por_unidade_compra: 64.163802 }),
     );
-    expect(arredondarCusto(custo)).toBeCloseTo(0.0176450456, 10);
+    expect(arredondarCusto(custo)).toBe(0.01764504555);
   });
 
   it('com seis casas o custo virava ZERO; com dez, não', () => {

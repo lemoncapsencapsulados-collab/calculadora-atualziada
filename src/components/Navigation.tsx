@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Package, Calculator, ClipboardList, DollarSign, Receipt,
   LayoutDashboard, LogOut, Menu, Users, Shield, HeartHandshake, FileSignature,
-  Webhook, Mail, CreditCard, Megaphone, FileEdit, Truck, Search, ChevronDown, MessageCircle, Brain, Filter, Lightbulb, Wallet } from 'lucide-react';
+  Webhook, Mail, CreditCard, Megaphone, FileEdit, Truck, Search, ChevronDown, MessageCircle, Brain, Filter, Lightbulb, Wallet, Scale } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTemPapel } from '@/hooks/useTemPapel';
 import { LemoncapsLogo } from '@/components/LemoncapsLogo';
@@ -58,6 +58,12 @@ const ITEM_COMISSIONAMENTO: NavItem = {
   to: '/apuracao-comissionamento', label: 'Apuração de Comissionamento', short: 'Comissão', icon: Wallet,
 };
 
+/* Conferencia de Fichas Tecnicas: altera a formulacao dos produtos, entao
+   mora no grupo Sistema e e' visivel so' para admin, como o Painel. */
+const ITEM_CONFERENCIA_FICHAS: NavItem = {
+  to: '/conferencia-fichas-tecnicas', label: 'Conferência de Fichas Técnicas', short: 'Fichas', icon: Scale,
+};
+
 const GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Operação',
@@ -110,6 +116,9 @@ export function Navigation({ onLogout }: NavigationProps) {
         }
         if (g.label === 'Análise' && podeComissao) {
           return { ...g, items: [...g.items, ITEM_COMISSIONAMENTO] };
+        }
+        if (g.label === 'Sistema') {
+          return { ...g, items: [...g.items, ITEM_CONFERENCIA_FICHAS] };
         }
         return g;
       }),

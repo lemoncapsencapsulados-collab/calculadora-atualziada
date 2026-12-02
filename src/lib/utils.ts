@@ -51,11 +51,20 @@ export function arredondarReais(valor: number): number {
  * isso para centavo dá zero, e a fórmula inteira passa a parecer de graça. A
  * margem da Lemon é apertada e não sobrevive a essa perda somada dose a dose.
  *
- * As 10 casas são as mesmas das colunas `numeric(20,10)` do banco, de propósito:
+ * As 15 casas são as mesmas das colunas `numeric(25,15)` do banco, de propósito:
  * arredondar mais fino que a coluna é precisão que se perde na gravação;
- * arredondar mais grosso é coluna que nunca se usa.
+ * arredondar mais grosso é coluna que nunca se usa. Eram 10 de cada lado até
+ * 02/12/2026, quando o Wesley pediu o cálculo exato das fichas técnicas do
+ * CATÁLOGO 2026 em 15 casas; os dois lados mudaram juntos, na mesma data.
+ *
+ * O LIMITE REAL não é este número: um `double` carrega cerca de 15 a 17 dígitos
+ * SIGNIFICATIVOS no total, contando os de antes da vírgula. Num custo por dose
+ * -- centavos ou frações de centavo -- as 15 casas decimais cabem inteiras. Num
+ * valor grande, como R$ 1.234,56, os últimos dígitos decimais já são resíduo da
+ * representação binária e não precisão de verdade. Pedir mais casas não cria
+ * informação que o `double` não tem.
  */
 export function arredondarCusto(valor: number): number {
   if (!isFinite(valor)) return valor;
-  return Number(valor.toFixed(10));
+  return Number(valor.toFixed(15));
 }

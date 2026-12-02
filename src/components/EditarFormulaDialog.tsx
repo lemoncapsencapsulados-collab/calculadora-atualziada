@@ -51,6 +51,16 @@ interface Props {
   precoVendaAtual: number;
   configuracaoAtiva: ConfiguracaoCustos | null;
   onSalvo?: () => void;
+  /**
+   * Quantidades ja' corrigidas, por indice do item em `formulas.itens`.
+   *
+   * Vem da Conferencia de Fichas Tecnicas: o diálogo abre com o valor da
+   * ficha no lugar do atual, e quem olha confere e salva. Entra por aqui, e
+   * nao por um caminho de gravacao proprio, porque salvar daqui ja' recalcula
+   * a precificacao e propaga aos documentos em aberto -- replicar isso do
+   * lado de fora seria manter duas versoes da mesma regra.
+   */
+  correcoesSugeridas?: { indice: number; paraMg: number }[];
 }
 
 export default function EditarFormulaDialog({
@@ -64,6 +74,7 @@ export default function EditarFormulaDialog({
   precoVendaAtual,
   configuracaoAtiva,
   onSalvo,
+  correcoesSugeridas,
 }: Props) {
   // Leitura com cache: o `useInsumos` abre inscricao de tempo real a cada
   // montagem, e este dialogo monta toda vez que alguem clica em "Editar
@@ -138,14 +149,21 @@ export default function EditarFormulaDialog({
       }
       if (cancelado) return;
       const itens = ((data?.itens || []) as unknown as FormulaItem[]) || [];
+      // Correcao sugerida pela Conferencia de Fichas Tecnicas, quando houver:
+      // o campo ja' abre com o valor da ficha, em mg. Nada e' gravado aqui --
+      // quem salva e' a pessoa, pelo botao de sempre.
+      const porIndice = new Map((correcoesSugeridas || []).map((c) => [c.indice, c.paraMg]));
       setLinhas(
-        itens.map((i, idx) => ({
-          chave: `${i.insumo_id}-${idx}`,
-          insumoId: i.insumo_id,
-          nome: i.nome_insumo_snapshot,
-          quantidade: String(i.qtd_informada ?? ''),
-          unidade: (i.unidade_informada || 'mg') as UnitType,
-        })),
+        itens.map((i, idx) => {
+          const corrigida = porIndice.get(idx);
+          return {
+            chave: `${i.insumo_id}-${idx}`,
+            insumoId: i.insumo_id,
+            nome: i.nome_insumo_snapshot,
+            quantidade: String(corrigida ?? i.qtd_informada ?? ''),
+            unidade: (corrigida !== undefined ? 'mg' : (i.unidade_informada || 'mg')) as UnitType,
+          };
+        }),
       );
       setEmbalagensItens(((data?.embalagens || []) as unknown as EmbalagemItem[]) || []);
       setPote({
