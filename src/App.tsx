@@ -26,6 +26,7 @@ const Precificacao = lazy(() => import("./pages/Precificacao"));
 const Orcamentos = lazy(() => import("./pages/Orcamentos"));
 const ZapVendas = lazy(() => import("./pages/ZapVendas"));
 const ZapInteligencia = lazy(() => import("./pages/ZapInteligencia"));
+const ApuracaoComissionamento = lazy(() => import("./pages/ApuracaoComissionamento"));
 const LeadsOrcamento = lazy(() => import("./pages/LeadsOrcamento"));
 const DashboardComercial = lazy(() => import("./pages/DashboardComercial"));
 const AnaliseOrcamentos = lazy(() => import("./pages/AnaliseOrcamentos"));
@@ -136,6 +137,7 @@ const AppContent = () => {
             {/* O guard de papel vive dentro da página (useTemPapel), como no
                 ZapVendas: a rota existe, mas a tela nega o acesso. */}
             <Route path="/zap-inteligencia" element={<ZapInteligencia />} />
+            <Route path="/apuracao-comissionamento" element={<ApuracaoComissionamento />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

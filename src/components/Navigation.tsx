@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Package, Calculator, ClipboardList, DollarSign, Receipt,
   LayoutDashboard, LogOut, Menu, Users, Shield, HeartHandshake, FileSignature,
-  Webhook, Mail, CreditCard, Megaphone, FileEdit, Truck, Search, ChevronDown, MessageCircle, Brain, Filter, Lightbulb } from 'lucide-react';
+  Webhook, Mail, CreditCard, Megaphone, FileEdit, Truck, Search, ChevronDown, MessageCircle, Brain, Filter, Lightbulb, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTemPapel } from '@/hooks/useTemPapel';
 import { LemoncapsLogo } from '@/components/LemoncapsLogo';
@@ -51,6 +51,13 @@ const ITEM_ZAP_INTELIGENCIA: NavItem = {
   to: '/zap-inteligencia', label: 'Inteligência de Atendimento', short: 'Inteligência', icon: Brain,
 };
 
+/* Apuração de Comissionamento mostra salário e comissão de cada vendedor:
+   papel próprio, porque quem fecha folha não é quem lê funil nem conversa.
+   Como sempre, isto é interface — o RLS das tabelas é o que barra. */
+const ITEM_COMISSIONAMENTO: NavItem = {
+  to: '/apuracao-comissionamento', label: 'Apuração de Comissionamento', short: 'Comissão', icon: Wallet,
+};
+
 const GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Operação',
@@ -90,6 +97,7 @@ export function Navigation({ onLogout }: NavigationProps) {
 
   const { temPapel: podeZapVendas } = useTemPapel('zapvendas');
   const { temPapel: podeTrafego } = useTemPapel('trafego');
+  const { temPapel: podeComissao } = useTemPapel('comissionamento');
 
   const grupos = useMemo(
     () =>
@@ -100,9 +108,12 @@ export function Navigation({ onLogout }: NavigationProps) {
         if (g.label === 'Análise' && podeTrafego) {
           return { ...g, items: [...g.items, ITEM_FUNIS_TRAFEGO] };
         }
+        if (g.label === 'Análise' && podeComissao) {
+          return { ...g, items: [...g.items, ITEM_COMISSIONAMENTO] };
+        }
         return g;
       }),
-    [podeZapVendas, podeTrafego],
+    [podeZapVendas, podeTrafego, podeComissao],
   );
 
   const isActive = (to: string) => location.pathname === to;

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 
-export type AppRole = 'admin' | 'zapvendas' | 'trafego';
+export type AppRole = 'admin' | 'zapvendas' | 'trafego' | 'comissionamento';
 
 /**
  * Verifica se o usuário logado tem um papel.
@@ -23,7 +23,10 @@ export function useTemPapel(papel: AppRole) {
         .from('user_roles')
         .select('role')
         .eq('user_id', userId)
-        .eq('role', papel)
+        // O enum `app_role` dos tipos gerados vem do banco, e
+        // 'comissionamento' so' existe depois da migration 20261202110000.
+        // Trocar por `papel` puro quando os tipos forem regerados.
+        .eq('role', papel as 'admin')
         .limit(1);
 
       // Na dúvida, negar: um erro aqui não pode virar acesso concedido.
