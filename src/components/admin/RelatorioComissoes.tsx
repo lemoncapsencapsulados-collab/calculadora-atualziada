@@ -1,7 +1,7 @@
 import { useMemo, useState, useEffect } from 'react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Download, Eye, Pencil, AlertTriangle, CheckCircle2, Clock, Trash2, XCircle, CheckSquare } from 'lucide-react';
+import { Download, Eye, Pencil, AlertTriangle, CheckCircle2, Clock, Trash2, XCircle, CheckSquare, Search, Package, Receipt } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,13 +13,27 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { usePedidos } from '@/hooks/usePedidos';
-import { derivarComissoes, aplicarStatusPago, ItemComissao, StatusParcelaComissao } from '@/lib/comissoes';
+import { derivarComissoes, aplicarStatusPago, ItemComissao, StatusParcelaComissao,
+  agruparPorPedido, somaDaFatia, type FatiaComissao,
+} from '@/lib/comissoes';
 import AlterarPagamentoDialog from '@/components/pedidos/AlterarPagamentoDialog';
 import { ConfirmarExclusaoPedidoDialog } from '@/components/pedidos/ConfirmarExclusaoPedidoDialog';
-import { MonetizzeConsultaCard } from '@/components/admin/MonetizzeConsultaCard';
-import { BraipConsultaCard } from '@/components/admin/BraipConsultaCard';
-import { AsaasConsultaCard } from '@/components/admin/AsaasConsultaCard';
 import { Pedido } from '@/types/formula';
+import type {
+  ItemProducao, OrcamentoSnapshot, ServicoMarca,
+} from '@/types/orcamento';
+
+/**
+ * O snapshot com o campo que o tipo nao lista.
+ *
+ * `modelo_aquisicao` existe na tabela `orcamentos` e e' gravado no snapshot,
+ * mas ficou fora de `OrcamentoSnapshot`. Declarar a extensao aqui mantem o
+ * resto tipado em vez de jogar o objeto inteiro em `any`.
+ */
+type SnapshotDoPedido = OrcamentoSnapshot & { modelo_aquisicao?: string };
+
+const snapshotDe = (pedido: Pedido): Partial<SnapshotDoPedido> =>
+  (pedido.orcamento_snapshot as SnapshotDoPedido | undefined) ?? {};
 import { arredondarReais } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -79,6 +93,8 @@ export function RelatorioComissoes() {
   const [editarPedido, setEditarPedido] = useState<Pedido | null>(null);
   const [pedidoParaExcluir, setPedidoParaExcluir] = useState<{ id: string; numero: string } | null>(null);
   const [consultorDetalhe, setConsultorDetalhe] = useState<string | null>(null);
+  /** Lupa das "Parcelas antigas": consultor cuja composicao esta' aberta. */
+  const [lupaConsultor, setLupaConsultor] = useState<string | null>(null);
 
   // Monetizze — total a receber por consultor no mês do resumo
   const [monetizzePorConsultor, setMonetizzePorConsultor] = useState<Record<string, { receber: number; qtd: number }>>({});
@@ -305,76 +321,6 @@ export function RelatorioComissoes() {
     return Array.from(m.values()).sort((a, b) => b.totalReceber - a.totalReceber);
   }, [parcelasResumoConsultor, monetizzePorConsultor, braipPorConsultor, asaasPorConsultor, consultorFiltro]);
 
-  // Agrupa por pedido para a tabela
-  const linhasPedido = useMemo(() => {
-    type L = {
-      pedido: Pedido;
-      consultor: string;
-      clienteNome: string;
-      clienteDoc: string;
-      tipoVenda: 'nova_venda' | 'recompra';
-      metodo: string;
-      valorTotalPedido: number;
-      comissaoTotalPedido: number;
-      comissaoNoMes: number;
-      temInadimplencia: boolean;
-    };
-    const linhas: (L & { statusPedido: StatusPedido })[] = [];
-    // Indexa parcelas por pedido (a partir de todasParcelas, sem filtro)
-    const parcelasPorPedido = new Map<string, ItemComissao[]>();
-    todasParcelas.forEach((p) => {
-      const arr = parcelasPorPedido.get(p.pedidoId) || [];
-      arr.push(p);
-      parcelasPorPedido.set(p.pedidoId, arr);
-    });
-    // Itera pedidos e aplica o MESMO critério da página Pedidos:
-    // - inclui pedido cujo snap.data_pagamento (fechamento) cai no mês selecionado
-    // - filtros de consultor e tipo de venda aplicados ao pedido
-    pedidos.forEach((pedido) => {
-      const snap: any = pedido.orcamento_snapshot || {};
-      const dataFechamento: string | undefined = snap.data_pagamento;
-      if (!dataFechamento) return;
-      if (dataFechamento.slice(0, 7) !== mes) return;
-
-      const consultor = snap.consultor_responsavel || '—';
-      if (consultorFiltro !== 'todos' && consultor !== consultorFiltro) return;
-
-      const parcelas = parcelasPorPedido.get(pedido.id) || [];
-      const tipoVenda: 'nova_venda' | 'recompra' =
-        parcelas[0]?.tipoVenda
-        || (String(snap.tipo_orcamento || '').includes('recompra') ? 'recompra' : 'nova_venda');
-      if (tipoFiltro !== 'todos' && tipoVenda !== tipoFiltro) return;
-
-      // Filtro de status da parcela: pedido entra se tiver pelo menos uma parcela no status
-      if (statusFiltro !== 'todos' && !parcelas.some((p) => p.status === statusFiltro)) return;
-
-      const comissaoTotalPedido = arredondarReais(
-        parcelas.reduce((s, p) => s + p.comissao, 0),
-      );
-      const comissaoNoMes = arredondarReais(
-        parcelas.reduce((s, p) => {
-          const dt = p.pago && p.dataPagamento ? p.dataPagamento : p.dataVencimento;
-          if (!dt || dt.slice(0, 7) !== mes) return s;
-          return s + p.comissao;
-        }, 0),
-      );
-
-      linhas.push({
-        pedido,
-        consultor,
-        clienteNome: parcelas[0]?.clienteNome || snap.cliente?.nome || snap.cliente_nome || '—',
-        clienteDoc: parcelas[0]?.clienteDoc || snap.cliente?.cpf_cnpj || snap.cliente?.documento || '',
-        tipoVenda,
-        metodo: parcelas[0]?.metodoPagamento || snap.metodo_pagamento || '—',
-        valorTotalPedido: Number(snap.valor_total) || 0,
-        comissaoTotalPedido,
-        comissaoNoMes,
-        temInadimplencia: parcelas.some((p) => p.status === 'vencido'),
-        statusPedido: calcularStatusPedido(parcelas),
-      });
-    });
-    return linhas.sort((a, b) => b.comissaoNoMes - a.comissaoNoMes);
-  }, [pedidos, todasParcelas, mes, consultorFiltro, tipoFiltro, statusFiltro]);
 
   const totalGeralMes = useMemo(() => {
     return parcelasFiltradas.reduce(
@@ -417,16 +363,12 @@ export function RelatorioComissoes() {
 
   return (
     <div className="space-y-6">
-      {/* Monetizze — faturamento real */}
-      <MonetizzeConsultaCard />
-
-      {/* Braip — faturamento real */}
-      <BraipConsultaCard />
-
-      {/* Asaas — cobranças pagas */}
-      <AsaasConsultaCard />
-
-      {/* Filtros */}
+      {/* Filtros -- primeiro da secao, por pedido do Wesley.
+          Os cartoes de consulta Monetizze, Braip e Asaas sairam daqui e foram
+          para a aba Integracoes: eles sao o unico lugar que busca e salva esses
+          faturamentos, e as colunas "Monetizze (mes)", "Braip (mes)" e "Asaas
+          (mes)" da tabela abaixo continuam lendo o que eles gravam. Apagar os
+          cartoes deixaria essas colunas congeladas no ultimo valor salvo. */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Filtros</CardTitle>
@@ -575,77 +517,22 @@ export function RelatorioComissoes() {
                   <TableCell className="text-right">{fmtBRL(r.comissaoAVencer)}</TableCell>
                   <TableCell className="text-right text-destructive">{fmtBRL(r.comissaoInadimplente)}</TableCell>
                   <TableCell className="text-right">{fmtBRL(r.comissaoMesDesteFechamento)}</TableCell>
-                  <TableCell className="text-right">{fmtBRL(r.comissaoMesParcelasAntigas)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {/* Pedidos */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Pedidos no período</CardTitle>
-          <p className="text-xs text-muted-foreground mt-1">
-            Lista de pedidos fechados no mês (mesmo critério da página Pedidos). A coluna "Comissão no mês" considera apenas parcelas com vencimento/pagamento no mês selecionado.
-          </p>
-        </CardHeader>
-        <CardContent className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Consultor</TableHead>
-                <TableHead>Cliente</TableHead>
-                <TableHead>CPF/CNPJ</TableHead>
-                <TableHead>Pedido</TableHead>
-                <TableHead>Tipo</TableHead>
-                <TableHead>Pagamento</TableHead>
-                <TableHead className="text-right">Valor total</TableHead>
-                <TableHead className="text-right">Comissão pedido</TableHead>
-                <TableHead className="text-right">Comissão no mês</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {linhasPedido.length === 0 ? (
-                <TableRow><TableCell colSpan={11} className="text-center text-muted-foreground py-8">Nenhum pedido no período</TableCell></TableRow>
-              ) : linhasPedido.map((l) => (
-                <TableRow key={l.pedido.id}>
-                  <TableCell>{l.consultor}</TableCell>
-                  <TableCell className="font-medium">{l.clienteNome}</TableCell>
-                  <TableCell className="font-mono text-xs">{l.clienteDoc || '—'}</TableCell>
-                  <TableCell>{l.pedido.numero_pedido}</TableCell>
-                  <TableCell>
-                    {l.tipoVenda === 'recompra'
-                      ? <Badge variant="secondary">Recompra · 1%</Badge>
-                      : <Badge className="bg-primary">Nova venda · 5%</Badge>}
-                  </TableCell>
-                  <TableCell className="text-xs">{l.metodo}</TableCell>
-                  <TableCell className="text-right">{fmtBRL(l.valorTotalPedido)}</TableCell>
-                  <TableCell className="text-right">{fmtBRL(l.comissaoTotalPedido)}</TableCell>
-                  <TableCell className="text-right font-semibold">{fmtBRL(l.comissaoNoMes)}</TableCell>
-                  <TableCell>{badgeStatusPedido(l.statusPedido)}</TableCell>
                   <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="outline" onClick={() => setDetalhePedido(l.pedido)}>
-                        <Eye className="h-3 w-3 mr-1" />Detalhes
-                      </Button>
-                      <ConfirmarParcelasPopover
-                        pedido={l.pedido}
-                        onToggleParcela={async (pedido, indice, marcarPago) => {
-                          const snap: any = pedido.orcamento_snapshot || {};
-                          const cond = snap.condicoes_pagamento;
-                          const novas = aplicarStatusPago(cond, indice, marcarPago);
-                          await toggleParcelaPagaAsync({ id: pedido.id, novasCondicoes: novas });
-                        }}
-                      />
-                      <Button size="sm" variant="outline" onClick={() => setEditarPedido(l.pedido)}>
-                        <Pencil className="h-3 w-3 mr-1" />Editar
-                      </Button>
-                      <Button size="sm" variant="destructive" onClick={() => setPedidoParaExcluir({ id: l.pedido.id, numero: l.pedido.numero_pedido })}>
-                        <Trash2 className="h-3 w-3 mr-1" />Excluir
+                    <div className="flex items-center justify-end gap-1">
+                      <span>{fmtBRL(r.comissaoMesParcelasAntigas)}</span>
+                      {/* A linha inteira abre o detalhe do consultor; a lupa
+                          abre a composicao. `stopPropagation` para o clique na
+                          lupa nao disparar os dois dialogos. */}
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7 shrink-0"
+                        title="Ver os pedidos que compõem esta comissão"
+                        aria-label={`Ver os pedidos que compõem a comissão de ${r.consultor}`}
+                        onClick={(e) => { e.stopPropagation(); setLupaConsultor(r.consultor); }}
+                      >
+                        <Search className="h-3.5 w-3.5" />
                       </Button>
                     </div>
                   </TableCell>
@@ -655,6 +542,19 @@ export function RelatorioComissoes() {
           </Table>
         </CardContent>
       </Card>
+
+
+      <PedidosDaComissaoDialog
+        consultor={lupaConsultor}
+        mes={mesResumoConsultor}
+        parcelas={lupaConsultor ? parcelasResumoConsultor.filter((p) => p.consultor === lupaConsultor) : []}
+        pedidos={pedidos}
+        onClose={() => setLupaConsultor(null)}
+        onVerDetalhes={(pedidoId) => {
+          const ped = pedidos.find((x) => x.id === pedidoId);
+          if (ped) setDetalhePedido(ped);
+        }}
+      />
 
       {/* Detalhes */}
       <DetalhesPedidoComissaoDialog
@@ -771,6 +671,10 @@ function DetalhesPedidoComissaoDialog({
           <div><div className="text-muted-foreground">Comissão total do pedido</div>
             <div className="font-semibold">{fmtBRL(parcelas.reduce((s, p) => s + p.comissao, 0))}</div></div>
         </div>
+
+        <ProdutosDoPedido pedido={pedido} recompra={recompra} />
+
+        <OutrosDadosDoPedido pedido={pedido} />
 
         <Table>
           <TableHeader>
@@ -1270,5 +1174,383 @@ function ConfirmarParcelasPopover({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+/**
+ * Os pedidos que compoem a comissao de um consultor no mes.
+ *
+ * Aberto pela lupa da coluna "Parcelas antigas". Abre JA' nessa fatia -- a
+ * parcela cujo pedido fechou em mes anterior --, porque e' de onde a lupa
+ * saiu; o seletor acima troca para "deste fechamento" ou para as duas juntas,
+ * para a soma da tela poder ser conferida contra a linha da tabela.
+ *
+ * "Parcela antiga" aqui e' `parcelaIndice !== 0`: a primeira parcela e' a do
+ * fechamento, as seguintes caem nos meses de depois. E' a mesma regra que a
+ * tabela usa para separar as duas colunas, de proposito -- se divergissem, a
+ * soma do popup nao fecharia com o numero ao lado da lupa.
+ */
+function PedidosDaComissaoDialog({
+  consultor,
+  mes,
+  parcelas,
+  pedidos,
+  onClose,
+  onVerDetalhes,
+}: {
+  consultor: string | null;
+  mes: string;
+  parcelas: ItemComissao[];
+  pedidos: Pedido[];
+  onClose: () => void;
+  onVerDetalhes: (pedidoId: string) => void;
+}) {
+  const [fatia, setFatia] = useState<FatiaComissao>('antigas');
+
+  // Agrupamento em `comissoes.ts`, testado: a soma daqui tem de fechar com o
+  // numero ao lado da lupa, e a unica forma de garantir isso e' as duas contas
+  // nascerem da mesma regra.
+  const linhas = useMemo(
+    () => agruparPorPedido(parcelas, fatia).map((l) => ({
+      ...l,
+      pedido: pedidos.find((x) => x.id === l.pedidoId),
+    })),
+    [parcelas, pedidos, fatia],
+  );
+
+  const total = useMemo(() => somaDaFatia(parcelas, fatia), [parcelas, fatia]);
+
+  const dataDoPedido = (l: { pedido: Pedido | undefined }) => {
+    const snap = l.pedido ? snapshotDe(l.pedido) : {};
+    // `data_pagamento` do snapshot e' o fechamento -- a data que a tabela usa
+    // para dizer de que mes o pedido e'. `data_pedido` e' quando o pedido foi
+    // criado. As duas aparecem porque podem ser meses diferentes, e e'
+    // exatamente essa diferenca que faz a parcela ser "antiga".
+    return {
+      fechamento: snap.data_pagamento || null,
+      criacao: l.pedido?.data_pedido
+        ? new Date(l.pedido.data_pedido).toISOString().slice(0, 10)
+        : null,
+    };
+  };
+
+  if (!consultor) return null;
+
+  return (
+    <Dialog open={!!consultor} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-6xl max-h-[92dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Search className="h-4 w-4" />
+            Pedidos que compõem a comissão — {consultor}
+          </DialogTitle>
+          <DialogDescription>
+            Mês {mes}. A comissão de cada linha é só a parte que caiu neste mês, não a
+            comissão inteira do pedido.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            ['antigas', 'Parcelas antigas'],
+            ['fechamento', 'Deste fechamento'],
+            ['todas', 'Todas do mês'],
+          ] as [FatiaComissao, string][]).map(([v, rotulo]) => (
+            <Button
+              key={v}
+              type="button"
+              size="sm"
+              variant={fatia === v ? 'default' : 'outline'}
+              className="h-8"
+              onClick={() => setFatia(v)}
+            >
+              {rotulo}
+            </Button>
+          ))}
+          <div className="ml-auto text-sm">
+            <span className="text-muted-foreground">Soma: </span>
+            <strong className="num">{fmtBRL(total)}</strong>
+          </div>
+        </div>
+
+        {linhas.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            {fatia === 'antigas'
+              ? 'Nenhuma parcela de pedido fechado em mês anterior caiu neste mês.'
+              : 'Nenhum pedido nesta fatia.'}
+          </p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Pedido</TableHead>
+                <TableHead>Cliente</TableHead>
+                <TableHead>CPF/CNPJ</TableHead>
+                <TableHead>Fechamento</TableHead>
+                <TableHead>Criado</TableHead>
+                <TableHead className="text-right">Valor do pedido</TableHead>
+                <TableHead>Tipo</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Comissão no mês</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {linhas.map((l) => {
+                const datas = dataDoPedido(l);
+                const snap = l.pedido ? snapshotDe(l.pedido) : {};
+                return (
+                  <TableRow key={l.pedidoId}>
+                    <TableCell className="font-mono text-xs">{l.numeroPedido}</TableCell>
+                    <TableCell className="max-w-[200px] truncate" title={l.clienteNome}>
+                      {l.clienteNome}
+                    </TableCell>
+                    <TableCell className="text-xs">{l.clienteDoc || '—'}</TableCell>
+                    <TableCell className="text-xs">{fmtDate(datas.fechamento)}</TableCell>
+                    <TableCell className="text-xs">{fmtDate(datas.criacao)}</TableCell>
+                    <TableCell className="text-right num">
+                      {fmtBRL(Number(snap.valor_total) || 0)}
+                    </TableCell>
+                    <TableCell>
+                      {l.tipoVenda === 'recompra' ? (
+                        <Badge variant="outline">Recompra (1%)</Badge>
+                      ) : (
+                        <Badge className="bg-sky-600 hover:bg-sky-600">Nova venda (5%)</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>{badgeStatusPedido(calcularStatusPedido(l.parcelasNoMes))}</TableCell>
+                    <TableCell className="text-right num font-semibold">
+                      {fmtBRL(l.comissaoNoMes)}
+                      {l.parcelasNoMes.length > 1 && (
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          {l.parcelasNoMes.length} parcelas no mês
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 whitespace-nowrap"
+                        disabled={!l.pedido}
+                        title={l.pedido ? undefined : 'Pedido não encontrado na lista carregada'}
+                        onClick={() => onVerDetalhes(l.pedidoId)}
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" />
+                        Ver Detalhes
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Os produtos do pedido, com o faturamento de cada um.
+ *
+ * Lidos de `orcamento_snapshot.itens_producao` -- o instantaneo gravado no
+ * pedido no dia em que ele nasceu, que e' o que vale para conferir comissao:
+ * se a formula mudou depois, a comissao foi paga sobre o que estava aqui.
+ *
+ * SOBRE RECOMPRA x NOVA VENDA: neste relatorio a classificacao e' do PEDIDO,
+ * nao do produto -- `derivarComissoes` le `orcamento_snapshot.tipo_orcamento` e
+ * aplica a mesma taxa a todas as parcelas. O selo por produto abaixo repete a
+ * do pedido de proposito, e a nota diz isso: inventar um recorte por produto
+ * que o dado nao tem seria mostrar um numero que ninguem pode conferir. Quem
+ * divide nova venda e recompra DENTRO do mesmo pedido e' a Apuracao de
+ * Comissionamento, que guarda os dois valores por venda.
+ */
+function ProdutosDoPedido({ pedido, recompra }: { pedido: Pedido; recompra: boolean }) {
+  const snap = snapshotDe(pedido);
+  const itens: ItemProducao[] = Array.isArray(snap.itens_producao) ? snap.itens_producao : [];
+  const servicos: ServicoMarca[] = Array.isArray(snap.servicos_marca) ? snap.servicos_marca : [];
+  const totalProducao = itens.reduce((a, i) => a + (Number(i.subtotal) || 0), 0);
+
+  if (itens.length === 0 && servicos.length === 0) {
+    return (
+      <div className="rounded border p-3 text-sm text-muted-foreground">
+        Este pedido não tem o detalhamento de produtos no snapshot. Pedidos antigos, criados
+        antes de o orçamento gravar os itens, ficam assim — a comissão continua correta,
+        porque ela vem das parcelas e do valor total.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {itens.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium flex items-center gap-1">
+            <Package className="h-4 w-4" />
+            Produtos do pedido ({itens.length})
+          </p>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Produto</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Linha</TableHead>
+                  <TableHead>Modelo</TableHead>
+                  <TableHead className="text-right">Potes</TableHead>
+                  <TableHead className="text-right">Preço unit.</TableHead>
+                  <TableHead className="text-right">Faturamento</TableHead>
+                  <TableHead className="text-right">% do pedido</TableHead>
+                  <TableHead>Classificação</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {itens.map((i, idx) => {
+                  const subtotal = Number(i.subtotal) || 0;
+                  const pod = i.modelo_negocio === 'print_on_demand';
+                  const dose = [
+                    i.quantidade_por_pote ? `${i.quantidade_por_pote} ${i.unidade_por_pote || ''}/pote` : null,
+                    i.quantidade_por_dose ? `${i.quantidade_por_dose} ${i.unidade_por_dose || ''}/dose` : null,
+                    i.quantidade_doses ? `${i.quantidade_doses} doses` : null,
+                    i.dose_diaria_sugerida || null,
+                  ].filter(Boolean).join(' · ');
+                  return (
+                    <TableRow key={idx}>
+                      <TableCell className="max-w-[220px]">
+                        <div className="truncate font-medium" title={i.nome_produto}>
+                          {i.nome_produto || '—'}
+                        </div>
+                        {dose && (
+                          <div className="text-[10px] text-muted-foreground">{dose}</div>
+                        )}
+                        {Array.isArray(i.insumos_formula) && i.insumos_formula.length > 0 && (
+                          <div className="text-[10px] text-muted-foreground truncate"
+                            title={i.insumos_formula
+                              .map((x) => `${x.nome}: ${x.quantidade} ${x.unidade}`)
+                              .join(' · ')}>
+                            {i.insumos_formula.length} ativo(s) na fórmula
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs">{i.segmento || i.tipo_produto || '—'}</TableCell>
+                      <TableCell className="text-xs">
+                        {i.linha_produto === 'white_label' ? 'White Label'
+                          : i.linha_produto === 'private_label' ? 'Private Label' : '—'}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {pod ? <Badge variant="outline" className="text-[10px]">Print on Demand</Badge> : 'Estoque'}
+                      </TableCell>
+                      <TableCell className="text-right num">{Number(i.quantidade) || 0}</TableCell>
+                      <TableCell className="text-right num">{fmtBRL(Number(i.preco_unitario) || 0)}</TableCell>
+                      <TableCell className="text-right num font-semibold">{fmtBRL(subtotal)}</TableCell>
+                      <TableCell className="text-right num text-xs text-muted-foreground">
+                        {totalProducao > 0 ? `${((subtotal / totalProducao) * 100).toFixed(1)}%` : '—'}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px]">
+                          {recompra ? 'Recompra (1%)' : 'Nova venda (5%)'}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            A classificação recompra / nova venda deste relatório é do <strong>pedido</strong>,
+            não do produto: a mesma taxa vale para todas as parcelas. Quem divide nova venda e
+            recompra dentro do mesmo pedido é a Apuração de Comissionamento.
+          </p>
+        </div>
+      )}
+
+      {servicos.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium flex items-center gap-1">
+            <Receipt className="h-4 w-4" />
+            Serviços de marca ({servicos.length})
+          </p>
+          <div className="rounded border divide-y text-sm">
+            {servicos.map((sv, idx) => (
+              <div key={idx} className="p-2 flex items-center gap-3">
+                <span className="flex-1 truncate">{sv.nome_plano || '—'}</span>
+                <span className="num">{fmtBRL(Number(sv.valor) || 0)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+        <Dado rotulo="Subtotal produção" valor={fmtBRL(Number(snap.subtotal_producao) || totalProducao)} />
+        <Dado rotulo="Subtotal serviços" valor={fmtBRL(Number(snap.subtotal_servicos) || 0)} />
+        <Dado rotulo="Valor total" valor={fmtBRL(Number(snap.valor_total) || 0)} />
+      </div>
+    </div>
+  );
+}
+
+/** Tudo o mais que o pedido guarda e serve para conferir uma comissão. */
+function OutrosDadosDoPedido({ pedido }: { pedido: Pedido }) {
+  const snap = snapshotDe(pedido);
+  const interm = snap.intermediador ?? null;
+  const dc = snap.dados_cliente ?? {};
+  const iso = (d: unknown) => {
+    if (!d) return null;
+    const dt = new Date(d as string);
+    return isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10);
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm font-medium">Dados do pedido</p>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+        <Dado rotulo="Nº do pedido" valor={pedido.numero_pedido || '—'} />
+        <Dado rotulo="Nº do contrato" valor={pedido.numero_contrato || '—'} />
+        <Dado rotulo="Criado em" valor={fmtDate(iso(pedido.data_pedido))} />
+        <Dado rotulo="Fechamento" valor={fmtDate(snap.data_pagamento || null)} />
+        <Dado rotulo="Entrega prevista" valor={fmtDate(iso(pedido.data_entrega))} />
+        <Dado rotulo="Status" valor={String(pedido.status || '—')} />
+        <Dado rotulo="Aprovação" valor={String(pedido.status_aprovacao || '—')} />
+        <Dado rotulo="Consultor" valor={String(snap.consultor_responsavel || '—')} />
+        <Dado rotulo="Tipo de orçamento" valor={String(snap.tipo_orcamento || '—')} />
+        <Dado rotulo="Modelo de aquisição" valor={String(snap.modelo_aquisicao || '—')} />
+        <Dado rotulo="CNPJ contratante" valor={pedido.cnpj_contratante || dc.cnpj || dc.cpf || '—'} />
+        <Dado rotulo="Quantidade do pedido"
+          valor={`${Number(pedido.quantidade_produto) || 0} ${pedido.unidade_produto || ''}`.trim()} />
+      </div>
+
+      {interm?.nome && (
+        <div className="rounded border p-3 text-sm">
+          <p className="font-medium">Intermediador</p>
+          <p className="text-muted-foreground text-xs">
+            {interm.nome}
+            {interm.whatsapp ? ` · ${interm.whatsapp}` : ''}
+            {interm.percentual !== undefined ? ` · ${(Number(interm.percentual) * 100).toFixed(2)}%` : ''}
+            {interm.tipo_base ? ` · base ${interm.tipo_base}` : ''}
+          </p>
+        </div>
+      )}
+
+      {(snap.observacoes || pedido.observacoes) && (
+        <div className="rounded border p-3 text-sm">
+          <p className="font-medium">Observações</p>
+          <p className="text-muted-foreground whitespace-pre-wrap text-xs">
+            {[snap.observacoes, pedido.observacoes].filter(Boolean).join('\n')}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dado({ rotulo, valor }: { rotulo: string; valor: string }) {
+  return (
+    <div>
+      <div className="text-muted-foreground text-xs">{rotulo}</div>
+      <div className="font-medium truncate" title={valor}>{valor}</div>
+    </div>
   );
 }

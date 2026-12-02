@@ -247,3 +247,80 @@ export function aplicarStatusPago(
   }
   return clone;
 }
+// ---------------------------------------------------------------------------
+// Composição da comissão de um mês, por pedido
+// ---------------------------------------------------------------------------
+
+/**
+ * Que fatia da comissão do mês olhar.
+ *
+ * `fechamento` é a primeira parcela -- a do pedido que fechou naquele mês.
+ * `antigas` são as seguintes, de pedidos que fecharam antes e cujas parcelas
+ * caem agora. É a MESMA regra que o relatório usa para separar as colunas
+ * "Deste mês" e "Parcelas antigas": se divergirem, a soma da lupa não fecha
+ * com o número que está ao lado dela, e aí a tela deixa de servir para
+ * conferir.
+ */
+export type FatiaComissao = 'antigas' | 'fechamento' | 'todas';
+
+/** Uma parcela é "antiga" quando não é a primeira do pedido. */
+export const ehParcelaAntiga = (p: ItemComissao): boolean => p.parcelaIndice !== 0;
+
+export interface PedidoDaComissao {
+  pedidoId: string;
+  numeroPedido: string;
+  clienteNome: string;
+  clienteDoc: string;
+  consultor: string;
+  tipoVenda: 'nova_venda' | 'recompra';
+  metodoPagamento: string;
+  /** Só a comissão das parcelas desta fatia -- não a do pedido inteiro. */
+  comissaoNoMes: number;
+  parcelasNoMes: ItemComissao[];
+}
+
+/**
+ * Agrupa as parcelas de um mês por pedido.
+ *
+ * Recebe as parcelas JÁ filtradas por consultor e por mês -- quem filtra é o
+ * relatório, com o mesmo `parcelasResumoConsultor` que alimenta a tabela, para
+ * a lupa não poder discordar da linha.
+ *
+ * A ordem é pela comissão do mês, decrescente: quem conferir começa pelo que
+ * mais pesa.
+ */
+export function agruparPorPedido(
+  parcelas: ItemComissao[],
+  fatia: FatiaComissao = 'todas',
+): PedidoDaComissao[] {
+  const porPedido = new Map<string, PedidoDaComissao>();
+  for (const p of parcelas || []) {
+    if (fatia === 'antigas' && !ehParcelaAntiga(p)) continue;
+    if (fatia === 'fechamento' && ehParcelaAntiga(p)) continue;
+    let linha = porPedido.get(p.pedidoId);
+    if (!linha) {
+      linha = {
+        pedidoId: p.pedidoId,
+        numeroPedido: p.numeroPedido,
+        clienteNome: p.clienteNome,
+        clienteDoc: p.clienteDoc,
+        consultor: p.consultor,
+        tipoVenda: p.tipoVenda,
+        metodoPagamento: p.metodoPagamento,
+        comissaoNoMes: 0,
+        parcelasNoMes: [],
+      };
+      porPedido.set(p.pedidoId, linha);
+    }
+    linha.comissaoNoMes = arredondarReais(linha.comissaoNoMes + p.comissao);
+    linha.parcelasNoMes.push(p);
+  }
+  return Array.from(porPedido.values()).sort((a, b) => b.comissaoNoMes - a.comissaoNoMes);
+}
+
+/** A soma da fatia. É o número que a tabela mostra ao lado da lupa. */
+export function somaDaFatia(parcelas: ItemComissao[], fatia: FatiaComissao = 'todas'): number {
+  return arredondarReais(
+    agruparPorPedido(parcelas, fatia).reduce((a, l) => a + l.comissaoNoMes, 0),
+  );
+}

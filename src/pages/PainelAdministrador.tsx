@@ -7,6 +7,9 @@ import { HistoricoAlteracoes } from '@/components/admin/HistoricoAlteracoes';
 import { ConsultoresAdmin } from '@/components/admin/ConsultoresAdmin';
 import { IntermediadoresAdmin } from '@/components/admin/IntermediadoresAdmin';
 import { RelatorioComissoes } from '@/components/admin/RelatorioComissoes';
+import { MonetizzeConsultaCard } from '@/components/admin/MonetizzeConsultaCard';
+import { BraipConsultaCard } from '@/components/admin/BraipConsultaCard';
+import { AsaasConsultaCard } from '@/components/admin/AsaasConsultaCard';
 import { OverheadConfigCard } from '@/components/admin/OverheadConfigCard';
 import { WebhooksConfigCard } from '@/components/admin/WebhooksConfigCard';
 import { ApiKeysCard } from '@/components/admin/ApiKeysCard';
@@ -75,7 +78,13 @@ export default function PainelAdministrador() {
             onLimparFiltro={() => setFiltroHistorico(null)}
           />
         </TabsContent>
-        <TabsContent value="integracoes">
+        <TabsContent value="integracoes" className="space-y-6">
+          {/* Vieram da aba Comissionamento, que o Wesley quis so' com a
+              apuracao. Continuam aqui porque sao o unico lugar que busca e
+              salva o faturamento de plataforma que a comissao usa. */}
+          <MonetizzeConsultaCard />
+          <BraipConsultaCard />
+          <AsaasConsultaCard />
           <WebhooksConfigCard />
         </TabsContent>
         <TabsContent value="api-keys">
