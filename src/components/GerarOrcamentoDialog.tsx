@@ -72,6 +72,7 @@ import { completarPrecoAux, type PrecificacaoComCusto } from '@/lib/custoDoItemO
 import ClienteSelector from '@/components/ClienteSelector';
 import { Cliente, useClientes } from '@/hooks/useClientes';
 import SetupPlanosStep, { buildPlanosSelecionados, PlanoSelecionado } from '@/components/orcamento/SetupPlanosStep';
+import type { DescontosPorPlano } from '@/lib/descontoSetup';
 import { useSetupPlanos, SetupPlanoPerfil } from '@/hooks/useSetupPlanos';
 import EstabilidadeAnvisaStep from '@/components/orcamento/EstabilidadeAnvisaStep';
 import ConfirmacaoIntermediadorStep from '@/components/orcamento/ConfirmacaoIntermediadorStep';
@@ -171,6 +172,13 @@ export default function GerarOrcamentoDialog({
   // Step 3 (novo fluxo): planos de setup por perfil
   const [setupPerfil, setSetupPerfil] = useState<SetupPlanoPerfil | null>(null);
   const [planoQtdMap, setPlanoQtdMap] = useState<Record<string, number>>({});
+  /**
+   * Desconto por unidade, em reais, por plano de setup.
+   *
+   * Mora no orcamento e nao no cadastro do plano: dois orcamentos podem levar
+   * o mesmo plano com descontos diferentes.
+   */
+  const [planoDescontoMap, setPlanoDescontoMap] = useState<DescontosPorPlano>({});
   const { data: setupPlanosDoPerfil = [] } = useSetupPlanos(setupPerfil ?? undefined);
 
   // Edição de custo de impressão protegida por senha
@@ -390,8 +398,8 @@ export default function GerarOrcamentoDialog({
   // ── Setup cost calculations ──
   // Fluxo "Novo Produtor": planos fixos vindos de setup_planos
   const planosSelecionados: PlanoSelecionado[] = useMemo(
-    () => buildPlanosSelecionados(setupPlanosDoPerfil, planoQtdMap),
-    [setupPlanosDoPerfil, planoQtdMap]
+    () => buildPlanosSelecionados(setupPlanosDoPerfil, planoQtdMap, planoDescontoMap),
+    [setupPlanosDoPerfil, planoQtdMap, planoDescontoMap]
   );
 
   // Fluxo "Produtor Experiente": setup personalizado (custos + margem/valor fixo)
@@ -532,16 +540,20 @@ export default function GerarOrcamentoDialog({
         setSetupPerfil('revenda_lemon');
         return;
       }
+      const restoredDescontos: DescontosPorPlano = {};
       for (const s of servicosSetup) {
         const det: any = (s as any).setup_detalhes;
         if (det?.plano_id) {
           restoredMap[det.plano_id] = (restoredMap[det.plano_id] || 0) + (det.quantidade || 1);
           if (!restoredPerfil && det.perfil) restoredPerfil = det.perfil;
+          const desc = Number(det.desconto_unitario);
+          if (Number.isFinite(desc) && desc > 0) restoredDescontos[det.plano_id] = desc;
         }
       }
       if (Object.keys(restoredMap).length > 0) {
         setSetupPerfil(restoredPerfil || 'novo_produtor');
         setPlanoQtdMap(restoredMap);
+        setPlanoDescontoMap(restoredDescontos);
       } else {
         // 2) Formato "Produtor Experiente" (legado, plano personalizado)
         const legacy = servicosSetup.find((s: any) => (s as any).setup_detalhes?.items);
@@ -753,6 +765,11 @@ export default function GerarOrcamentoDialog({
           perfil: p.perfil,
           quantidade: p.quantidade,
           preco_unitario: p.preco_unitario,
+          // Tabela e desconto gravados ao lado do preco cobrado: sem eles,
+          // reabrir o orcamento perderia o desconto concedido e a proxima
+          // gravacao o apagaria sem ninguem pedir.
+          preco_tabela: p.preco_tabela,
+          desconto_unitario: p.desconto_unitario,
           entregaveis_md: p.entregaveis_md,
           modo_calculo: 'valor_fixo',
         },
@@ -2034,6 +2051,8 @@ export default function GerarOrcamentoDialog({
               perfil={setupPerfil}
               onPerfilChange={setSetupPerfil}
               selecionados={planoQtdMap}
+              descontos={planoDescontoMap}
+              onDescontosChange={setPlanoDescontoMap}
               onSelecionadosChange={setPlanoQtdMap}
               revendaDisponivel={todosItensSaoCatalogo}
               revendaMotivoBloqueio="Disponível apenas quando todos os itens são fórmulas do Catálogo."

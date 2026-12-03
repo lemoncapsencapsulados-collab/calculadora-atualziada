@@ -1,18 +1,32 @@
-import { useMemo, type ReactNode } from 'react';
+import { useState, useMemo, type ReactNode } from 'react';
+import {
+  descontoDoPercentual,
+  descontoParaPrecoFinal,
+  percentualDoDesconto,
+  precoComDesconto,
+  resumoDosDescontos,
+  type DescontosPorPlano,
+} from '@/lib/descontoSetup';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { Settings2, ArrowLeft, Sparkles, Trophy, AlertTriangle, Plus, Minus, Store, Lock, Check } from 'lucide-react';
+import { Settings2, ArrowLeft, Sparkles, Trophy, AlertTriangle, Plus, Minus, Store, Lock, Check, Tag } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Label } from '@/components/ui/label';
 import { formatCurrency } from '@/lib/unitConversion';
 import { useSetupPlanos, SetupPlano, SetupPlanoPerfil, parseEntregaveisMd } from '@/hooks/useSetupPlanos';
 
 export interface PlanoSelecionado {
   plano_id: string;
   nome: string;
+  /** Preco que vai ao cliente: tabela menos o desconto. */
   preco_unitario: number;
+  /** Preco de tabela, antes do desconto. Fica gravado para a conferencia. */
+  preco_tabela: number;
+  /** Desconto por unidade, em reais. Zero quando nao houve. */
+  desconto_unitario: number;
   quantidade: number;
   descricao: string | null;
   entregaveis_md: string;
@@ -50,9 +64,13 @@ interface Props {
   revendaDisponivel?: boolean;
   /** Texto exibido quando o card "Revenda Lemon" está desabilitado */
   revendaMotivoBloqueio?: string;
+  /** Desconto por unidade, em reais, por `plano_id`. */
+  descontos?: DescontosPorPlano;
+  /** Sem isto o desconto nao e' editavel: a tela so' mostra o preco de tabela. */
+  onDescontosChange?: (next: DescontosPorPlano) => void;
 }
 
-const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosChange, renderCustomBody, revendaDisponivel = false, revendaMotivoBloqueio }: Props) => {
+const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosChange, renderCustomBody, revendaDisponivel = false, revendaMotivoBloqueio, descontos = {}, onDescontosChange }: Props) => {
   const planosPerfil = perfil === 'revenda_lemon' ? undefined : perfil ?? undefined;
   const { data: planos = [], isLoading } = useSetupPlanos(planosPerfil);
 
@@ -63,9 +81,81 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
     [planos, selecionados]
   );
 
-  const totalSetup = useMemo(() => {
-    return planos.reduce((acc, p) => acc + (selecionados[p.id] || 0) * precoEfetivo(p, blackAtivo), 0);
-  }, [planos, selecionados, blackAtivo]);
+  /** Linhas selecionadas pelo preco de TABELA -- base do resumo de desconto. */
+  const linhasSelecionadas = useMemo(
+    () => planos
+      .filter((p) => (selecionados[p.id] || 0) > 0)
+      .map((p) => ({
+        plano_id: p.id,
+        precoTabela: precoEfetivo(p, blackAtivo),
+        quantidade: selecionados[p.id] || 0,
+      })),
+    [planos, selecionados, blackAtivo],
+  );
+
+  const resumo = useMemo(
+    () => resumoDosDescontos(linhasSelecionadas, descontos),
+    [linhasSelecionadas, descontos],
+  );
+
+  /** O que vai ao cliente: ja' com desconto. */
+  const totalSetup = resumo.totalComDesconto;
+
+  /**
+   * Edicao de desconto so' existe quando o pai manda o callback. Sem ele a
+   * tela segue como era, mostrando o preco de tabela -- e' o que mantem o
+   * perfil "Produtor Experiente" e a "Revenda Lemon" intocados.
+   */
+  const podeDescontar = typeof onDescontosChange === 'function';
+
+  /**
+   * O que esta' sendo digitado, por campo.
+   *
+   * Sem rascunho, digitar "1" em "1100" reescreveria o desconto a cada tecla e
+   * o campo brigaria com quem digita. O valor so' e' aplicado ao sair do campo
+   * ou no Enter.
+   */
+  const [rascunho, setRascunho] = useState<Record<string, string>>({});
+  const digitar = (chave: string, valor: string) =>
+    setRascunho((r) => ({ ...r, [chave]: valor }));
+
+  const numero = (texto: string | undefined) => {
+    const n = Number(String(texto ?? '').replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const setDesconto = (id: string, desconto: number) => {
+    if (!onDescontosChange) return;
+    const next = { ...descontos };
+    if (desconto > 0) next[id] = desconto;
+    else delete next[id];
+    onDescontosChange(next);
+    // Limpa os tres rascunhos do plano: os campos voltam a refletir o aplicado.
+    setRascunho((r) => {
+      const n = { ...r };
+      delete n[`${id}:valor`]; delete n[`${id}:pct`]; delete n[`${id}:final`];
+      return n;
+    });
+  };
+
+  const aplicarValor = (id: string, precoTabela: number) => {
+    const bruto = rascunho[`${id}:valor`];
+    if (bruto === undefined) return;
+    // Trava no preco de tabela: 100% e' o maximo, e preco negativo nao existe.
+    setDesconto(id, Math.max(0, Math.min(numero(bruto), precoTabela)));
+  };
+
+  const aplicarPercentual = (id: string, precoTabela: number) => {
+    const bruto = rascunho[`${id}:pct`];
+    if (bruto === undefined) return;
+    setDesconto(id, descontoDoPercentual(precoTabela, numero(bruto)));
+  };
+
+  const aplicarFinal = (id: string, precoTabela: number) => {
+    const bruto = rascunho[`${id}:final`];
+    if (bruto === undefined) return;
+    setDesconto(id, descontoParaPrecoFinal(precoTabela, numero(bruto)));
+  };
 
   const setQtd = (id: string, qtd: number) => {
     const q = Math.max(0, Math.floor(qtd));
@@ -73,6 +163,10 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
     if (q === 0) delete next[id];
     else next[id] = q;
     onSelecionadosChange(next);
+    // Tirar o plano tira o desconto dele. Sem isto, re-selecionar o plano
+    // traria de volta um desconto que ninguem concedeu de novo -- e' o tipo de
+    // valor que ressuscita calado e so' aparece no total.
+    if (q === 0) setDesconto(id, 0);
   };
 
   // Tela inicial: escolha de perfil
@@ -240,6 +334,9 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
           const sel = qtd > 0;
           const preco = precoEfetivo(p, blackAtivo);
           const comDesconto = isAvulso(p) && blackAtivo;
+          const descontoDoPlano = descontos[p.id] ?? 0;
+          const precoFinal = precoComDesconto(preco, descontoDoPlano);
+          const temDescontoNegociado = descontoDoPlano > 0;
           const bullets = parseEntregaveisMd(p.entregaveis_md).map((b) =>
             b.replace(/\*\*/g, '').replace(/^[✅❌🤝]\s*/u, '').trim()
           );
@@ -318,21 +415,90 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
                 <div className="border-t px-4 py-3 flex items-center justify-between bg-card">
                   <span className="text-xs text-muted-foreground">Investimento</span>
                   <div className="text-right">
-                    {comDesconto && (
+                    {(comDesconto || temDescontoNegociado) && (
                       <div className="text-xs text-muted-foreground line-through">
-                        {formatCurrency(p.preco_fixo)}
+                        {formatCurrency(comDesconto ? p.preco_fixo : preco)}
                       </div>
                     )}
                     <div className="text-xl font-extrabold text-primary leading-none">
-                      {formatCurrency(preco)}
+                      {formatCurrency(precoFinal)}
                     </div>
                     {sel && qtd > 1 && (
                       <div className="text-xs text-muted-foreground mt-1">
-                        Subtotal ({qtd}x): <strong>{formatCurrency(preco * qtd)}</strong>
+                        Subtotal ({qtd}x): <strong>{formatCurrency(precoFinal * qtd)}</strong>
                       </div>
                     )}
                   </div>
                 </div>
+
+                {/* Desconto negociado -- so' aparece no plano escolhido, porque
+                    desconto em plano nao selecionado nao vai a lugar nenhum e
+                    confundiria a conferencia do total. */}
+                {sel && podeDescontar && (
+                  <div className="border-t px-4 py-3 bg-muted/30 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium flex items-center gap-1">
+                        <Tag className="w-3.5 h-3.5" />
+                        Desconto negociado
+                      </span>
+                      {descontoDoPlano > 0 && (
+                        <button
+                          type="button"
+                          className="text-[11px] text-muted-foreground underline underline-offset-2"
+                          onClick={() => setDesconto(p.id, 0)}
+                        >
+                          tirar desconto
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Desconto R$</Label>
+                        <Input
+                          value={rascunho[`${p.id}:valor`] ?? (descontoDoPlano || '')}
+                          onChange={(e) => digitar(`${p.id}:valor`, e.target.value)}
+                          onBlur={() => aplicarValor(p.id, preco)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') aplicarValor(p.id, preco); }}
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          className="h-8 text-right"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Desconto %</Label>
+                        <Input
+                          value={rascunho[`${p.id}:pct`] ?? (descontoDoPlano > 0
+                            ? percentualDoDesconto(preco, descontoDoPlano).toFixed(2).replace('.', ',')
+                            : '')}
+                          onChange={(e) => digitar(`${p.id}:pct`, e.target.value)}
+                          onBlur={() => aplicarPercentual(p.id, preco)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') aplicarPercentual(p.id, preco); }}
+                          inputMode="decimal"
+                          placeholder="0"
+                          className="h-8 text-right"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Preço final</Label>
+                        <Input
+                          value={rascunho[`${p.id}:final`] ?? String(precoFinal).replace('.', ',')}
+                          onChange={(e) => digitar(`${p.id}:final`, e.target.value)}
+                          onBlur={() => aplicarFinal(p.id, preco)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') aplicarFinal(p.id, preco); }}
+                          inputMode="decimal"
+                          className="h-8 text-right font-semibold"
+                        />
+                      </div>
+                    </div>
+                    {descontoDoPlano > 0 && (
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                        {formatCurrency(preco)} → <strong>{formatCurrency(precoFinal)}</strong>
+                        {' '}(−{percentualDoDesconto(preco, descontoDoPlano).toFixed(1).replace('.', ',')}%)
+                        {qtd > 1 && <> · {formatCurrency(descontoDoPlano * qtd)} no total</>}
+                      </p>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
           );
@@ -364,8 +530,22 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
           <CardContent className="p-4">
             <div className="flex justify-between items-center">
               <span className="font-semibold">Total do Setup</span>
-              <span className="text-2xl font-bold text-primary">{formatCurrency(totalSetup)}</span>
+              <div className="text-right">
+                {resumo.descontoTotal > 0 && (
+                  <div className="text-sm text-muted-foreground line-through leading-none">
+                    {formatCurrency(resumo.totalTabela)}
+                  </div>
+                )}
+                <span className="text-2xl font-bold text-primary">{formatCurrency(totalSetup)}</span>
+              </div>
             </div>
+            {resumo.descontoTotal > 0 && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">
+                Desconto concedido: <strong>{formatCurrency(resumo.descontoTotal)}</strong>
+                {' '}({resumo.descontoPercentual.toFixed(1).replace('.', ',')}% do total)
+                {' '}em {resumo.planosComDesconto} {resumo.planosComDesconto === 1 ? 'plano' : 'planos'}
+              </p>
+            )}
             <Separator className="my-2" />
             <p className="text-xs text-muted-foreground">
               Preço fixo: o valor dos planos vai direto para o subtotal de serviços, sem aplicação de margem adicional.
@@ -390,20 +570,34 @@ const SetupPlanosStep = ({ perfil, onPerfilChange, selecionados, onSelecionadosC
 export default SetupPlanosStep;
 
 // Helpers reaproveitados em GerarOrcamentoDialog
+/**
+ * Os planos escolhidos, com o preco que vai ao cliente.
+ *
+ * Ponto UNICO onde o desconto entra no preco. Dai' ele chega sozinho ao total
+ * do orcamento, ao `servicos_marca` gravado e ao PDF -- aplicar o desconto em
+ * cada um desses lugares seria ter tres chances de esquecer um.
+ */
 export function buildPlanosSelecionados(
   planos: SetupPlano[],
-  selecionados: Record<string, number>
+  selecionados: Record<string, number>,
+  descontos: DescontosPorPlano = {}
 ): PlanoSelecionado[] {
   const blackAtivo = planos.some((p) => isPlanoBlack(p) && (selecionados[p.id] || 0) > 0);
   return planos
     .filter((p) => (selecionados[p.id] || 0) > 0)
-    .map((p) => ({
-      plano_id: p.id,
-      nome: p.nome,
-      preco_unitario: precoEfetivo(p, blackAtivo),
-      quantidade: selecionados[p.id],
-      descricao: p.descricao_curta,
-      entregaveis_md: p.entregaveis_md,
-      perfil: p.perfil,
-    }));
+    .map((p) => {
+      const precoTabela = precoEfetivo(p, blackAtivo);
+      const desconto = descontos[p.id] ?? 0;
+      return {
+        plano_id: p.id,
+        nome: p.nome,
+        preco_unitario: precoComDesconto(precoTabela, desconto),
+        preco_tabela: precoTabela,
+        desconto_unitario: precoTabela - precoComDesconto(precoTabela, desconto),
+        quantidade: selecionados[p.id],
+        descricao: p.descricao_curta,
+        entregaveis_md: p.entregaveis_md,
+        perfil: p.perfil,
+      };
+    });
 }
