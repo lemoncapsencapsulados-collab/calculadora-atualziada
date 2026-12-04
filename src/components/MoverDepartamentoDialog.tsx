@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { AlertTriangle, ArrowRightLeft, BookmarkCheck, CalendarCheck, FileText, Loader2, Star } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CalendarCheck, FileText, Loader2, Star } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import ClienteSelector from '@/components/ClienteSelector';
@@ -45,11 +45,6 @@ const OPCOES: { valor: Departamento; icone: typeof FileText; descricao: string }
     valor: 'white_label',
     icone: Star,
     descricao: 'Catálogo Lemon, disponível para qualquer cliente.',
-  },
-  {
-    valor: 'selecao_lemoncaps',
-    icone: BookmarkCheck,
-    descricao: 'Prateleira escolhida a dedo, separada do catálogo.',
   },
   {
     valor: 'catalogo_2026',

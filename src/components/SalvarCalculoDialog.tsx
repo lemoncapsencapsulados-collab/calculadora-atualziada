@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { BookmarkCheck, CalendarCheck, FileText, Lock, Save, Star } from 'lucide-react';
+import { CalendarCheck, FileText, Lock, Save, Star } from 'lucide-react';
 import { conferirCodigoCatalogo2026 } from '@/lib/codigoCatalogo2026';
 import { CLIENTE_CATALOGO_2026 } from '@/lib/linhaProduto';
 import { arredondarReais } from '@/lib/utils';
@@ -153,12 +153,6 @@ export default function SalvarCalculoDialog({
       titulo: 'White Label',
       descricao: 'Entra no Catálogo Lemon, disponível para qualquer cliente. Pede senha.',
       icone: Star,
-    },
-    {
-      valor: 'selecao_lemoncaps',
-      titulo: 'Seleção LemonCaps',
-      descricao: 'Prateleira escolhida a dedo, separada do catálogo. Pede senha.',
-      icone: BookmarkCheck,
     },
     {
       valor: 'catalogo_2026',

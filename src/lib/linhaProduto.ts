@@ -32,6 +32,21 @@ export function ehCatalogo(clienteDaFormula: string | null | undefined): boolean
  * porque e' o mecanismo que o sistema inteiro ja' entende. Nome proprio, sem a
  * palavra "catalogo", para `ehCatalogo` nao confundir as duas.
  */
+/**
+ * ATENCAO: esta prateleira SAIU DA INTERFACE em 04/12/2026, a pedido do
+ * Wesley -- nao ha mais aba em Precificacao nem destino em Salvar e Mover.
+ *
+ * A classificacao continua aqui de proposito. Cinco formulas ainda carregam
+ * `cliente = 'Seleção LemonCaps'` no banco (Colageno Hidrolisado+, Colageno
+ * Tipo II, Ferro kids, Liv40+ Duplicata, VitaCell Kids), todas sem
+ * precificacao e sem pedido. Apagar `ehSelecao` faria `departamentoDoCliente`
+ * nao casar com elas e devolver `private_label`: as cinco apareceriam na
+ * prateleira de formulas personalizadas, do nada, sem ninguem ter movido nada.
+ *
+ * Para de fato eliminar a prateleira do banco, as cinco precisam primeiro ir
+ * para outra prateleira (ou ser apagadas) -- e isso e' decisao comercial, nao
+ * de limpeza de codigo.
+ */
 export const CLIENTE_SELECAO = 'Seleção LemonCaps';
 
 export function ehSelecao(clienteDaFormula: string | null | undefined): boolean {
